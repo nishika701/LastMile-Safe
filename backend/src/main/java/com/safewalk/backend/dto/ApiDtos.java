@@ -15,12 +15,28 @@ public final class ApiDtos {
     public record StartWalkRequest(
             @NotBlank(message = "routeLabel is required") String routeLabel,
             @NotBlank(message = "winterTag is required") String winterTag,
-            @Min(value = 10, message = "durationSeconds must be at least 10") int durationSeconds
-    ) {}
+            @Min(value = 10, message = "durationSeconds must be at least 10") int durationSeconds,
+            Double latitude,
+            Double longitude
+    ) {
+        public StartWalkRequest(String routeLabel, String winterTag, int durationSeconds) {
+            this(routeLabel, winterTag, durationSeconds, null, null);
+        }
+    }
 
     public record CheckpointRequest(
             String note,
-            String s3ObjectKey
+            String s3ObjectKey,
+            Double latitude,
+            Double longitude
+    ) {
+        public CheckpointRequest(String note, String s3ObjectKey) {
+            this(note, s3ObjectKey, null, null);
+        }
+    }
+
+    public record ExtendWalkRequest(
+            @Min(value = 60, message = "extraSeconds must be at least 60") int extraSeconds
     ) {}
 
     public record PresignRequest(
@@ -61,6 +77,8 @@ public final class ApiDtos {
             String s3ObjectKey,
             String photoUrl,
             String idempotencyKey,
+            Double latitude,
+            Double longitude,
             Instant createdAt
     ) {}
 
@@ -76,6 +94,8 @@ public final class ApiDtos {
             Instant expiresAt,
             Instant completedAt,
             String scheduleName,
+            Double lastLatitude,
+            Double lastLongitude,
             Long version,
             List<SessionEventResponse> events
     ) {}

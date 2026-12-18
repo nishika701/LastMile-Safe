@@ -44,6 +44,12 @@ public class WalkSession {
     @Column(name = "schedule_name")
     private String scheduleName;
 
+    @Column(name = "last_latitude")
+    private Double lastLatitude;
+
+    @Column(name = "last_longitude")
+    private Double lastLongitude;
+
     @Version
     @Column(nullable = false)
     private Long version;
@@ -82,6 +88,12 @@ public class WalkSession {
 
     public String getScheduleName() { return scheduleName; }
     public void setScheduleName(String scheduleName) { this.scheduleName = scheduleName; }
+
+    public Double getLastLatitude() { return lastLatitude; }
+    public void setLastLatitude(Double lastLatitude) { this.lastLatitude = lastLatitude; }
+
+    public Double getLastLongitude() { return lastLongitude; }
+    public void setLastLongitude(Double lastLongitude) { this.lastLongitude = lastLongitude; }
 
     public Long getVersion() { return version; }
     public void setVersion(Long version) { this.version = version; }
