@@ -59,6 +59,15 @@ public class WalkSessionController {
         return new PresignResponse(result.uploadUrl(), result.objectKey(), result.expiresInSeconds());
     }
 
+    @PostMapping("/{id}/extend")
+    public WalkSessionResponse extendWalk(
+            @PathVariable UUID id,
+            @RequestBody(required = false) ExtendWalkRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        int extraSeconds = (request != null && request.extraSeconds() >= 60) ? request.extraSeconds() : 600;
+        return walkSessionService.extendWalk(id, extraSeconds, idempotencyKey);
+    }
+
     @PostMapping("/{id}/safe")
     public WalkSessionResponse markSafe(
             @PathVariable UUID id,

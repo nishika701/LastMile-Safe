@@ -80,6 +80,11 @@ public class WalkTimerSchedulerService {
         return scheduleName;
     }
 
+    public String rescheduleEscalation(String existingScheduleName, UUID sessionId, Instant newExpiresAt) {
+        cancelEscalation(existingScheduleName);
+        return scheduleEscalation(sessionId, newExpiresAt);
+    }
+
     public void cancelEscalation(String scheduleName) {
         if (scheduleName == null || scheduleName.isBlank()) {
             return;

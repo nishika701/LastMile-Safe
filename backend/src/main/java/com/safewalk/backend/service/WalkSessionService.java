@@ -73,6 +73,10 @@ public class WalkSessionService {
         session.setDurationSeconds(request.durationSeconds());
         session.setStartedAt(now);
         session.setExpiresAt(expiresAt);
+        if (request.latitude() != null && request.longitude() != null) {
+            session.setLastLatitude(request.latitude());
+            session.setLastLongitude(request.longitude());
+        }
 
         session = walkSessionRepository.save(session);
 
@@ -85,7 +89,9 @@ public class WalkSessionService {
                 EventType.STARTED,
                 "Walk started (" + request.winterTag().trim() + ") - timer set for " + request.durationSeconds() + "s",
                 null,
-                idempotencyKey
+                idempotencyKey,
+                request.latitude(),
+                request.longitude()
         );
 
         return toResponse(session);
@@ -138,7 +144,61 @@ public class WalkSessionService {
                 ? request.note().trim()
                 : (hasPhoto ? "Uploaded winter checkpoint photo" : "Commuter checked in");
 
-        appendEvent(session, eventType, note, hasPhoto ? request.s3ObjectKey().trim() : null, idempotencyKey);
+        if (request.latitude() != null && request.longitude() != null) {
+            session.setLastLatitude(request.latitude());
+            session.setLastLongitude(request.longitude());
+            session = walkSessionRepository.save(session);
+        }
+
+        appendEvent(
+                session,
+                eventType,
+                note,
+                hasPhoto ? request.s3ObjectKey().trim() : null,
+                idempotencyKey,
+                request.latitude(),
+                request.longitude()
+        );
+        return toResponse(session);
+    }
+
+    @Transactional
+    public WalkSessionResponse extendWalk(UUID sessionId, int extraSeconds, String idempotencyKey) {
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            var existing = sessionEventRepository.findByIdempotencyKey(idempotencyKey);
+            if (existing.isPresent()) {
+                return toResponse(existing.get().getSession());
+            }
+        }
+
+        WalkSession session = findSessionOrThrow(sessionId);
+        if (session.getStatus() != WalkStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Cannot extend timer; session is already in terminal state: " + session.getStatus());
+        }
+
+        Instant baseTime = session.getExpiresAt().isAfter(Instant.now()) ? session.getExpiresAt() : Instant.now();
+        Instant newExpiresAt = baseTime.plusSeconds(extraSeconds);
+        session.setExpiresAt(newExpiresAt);
+        session.setDurationSeconds(session.getDurationSeconds() + extraSeconds);
+
+        String newScheduleName = schedulerService.rescheduleEscalation(
+                session.getScheduleName(),
+                session.getId(),
+                newExpiresAt
+        );
+        session.setScheduleName(newScheduleName);
+        session = walkSessionRepository.saveAndFlush(session);
+
+        int mins = Math.max(1, extraSeconds / 60);
+        appendEvent(
+                session,
+                EventType.EXTENDED,
+                "Extended check-in timer by +" + mins + " min.",
+                null,
+                idempotencyKey
+        );
+
         return toResponse(session);
     }
 
@@ -239,8 +299,19 @@ public class WalkSessionService {
     }
 
     private void appendEvent(WalkSession session, EventType type, String note, String s3ObjectKey, String idempotencyKey) {
+        appendEvent(session, type, note, s3ObjectKey, idempotencyKey, null, null);
+    }
+
+    private void appendEvent(
+            WalkSession session,
+            EventType type,
+            String note,
+            String s3ObjectKey,
+            String idempotencyKey,
+            Double latitude,
+            Double longitude) {
         String normalizedKey = (idempotencyKey != null && !idempotencyKey.isBlank()) ? idempotencyKey.trim() : null;
-        SessionEvent event = new SessionEvent(session, type, note, s3ObjectKey, normalizedKey);
+        SessionEvent event = new SessionEvent(session, type, note, s3ObjectKey, normalizedKey, latitude, longitude);
         sessionEventRepository.saveAndFlush(event);
     }
 
@@ -254,6 +325,8 @@ public class WalkSessionService {
                         e.getS3ObjectKey(),
                         e.getS3ObjectKey() != null ? s3PresignService.createDownloadUrl(e.getS3ObjectKey()) : null,
                         e.getIdempotencyKey(),
+                        e.getLatitude(),
+                        e.getLongitude(),
                         e.getCreatedAt()
                 ))
                 .toList();
@@ -270,6 +343,8 @@ public class WalkSessionService {
                 session.getExpiresAt(),
                 session.getCompletedAt(),
                 session.getScheduleName(),
+                session.getLastLatitude(),
+                session.getLastLongitude(),
                 session.getVersion(),
                 events
         );
