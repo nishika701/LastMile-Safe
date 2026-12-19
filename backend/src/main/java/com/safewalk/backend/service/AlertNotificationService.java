@@ -24,14 +24,17 @@ public class AlertNotificationService {
     private final SesClient sesClient;
     private final TrustedContactRepository trustedContactRepository;
     private final AwsProperties awsProperties;
+    private final VoiceCallService voiceCallService;
 
     public AlertNotificationService(
             SesClient sesClient,
             TrustedContactRepository trustedContactRepository,
-            AwsProperties awsProperties) {
+            AwsProperties awsProperties,
+            VoiceCallService voiceCallService) {
         this.sesClient = sesClient;
         this.trustedContactRepository = trustedContactRepository;
         this.awsProperties = awsProperties;
+        this.voiceCallService = voiceCallService;
     }
 
     public void sendEscalationAlert(WalkSession session, String triggerReason) {
@@ -46,16 +49,22 @@ public class AlertNotificationService {
                 .map(TrustedContact::getEmail)
                 .toList();
 
-        String subject = "[URGENT] Winter Safe-Walk Alert: " + session.getUser().getName() + " (" + triggerReason + ")";
+        String gpsLine = (session.getLastLatitude() != null && session.getLastLongitude() != null)
+                ? "Last Known GPS: https://maps.google.com/?q=%.6f,%.6f".formatted(
+                        session.getLastLatitude(), session.getLastLongitude())
+                : "Last Known GPS: Not shared";
+
+        String subject = "[URGENT] LastMile Safe Alert: " + session.getUser().getName() + " (" + triggerReason + ")";
         String body = """
-                Winter Safe-Walk Check-In Alert
+                LastMile Safe Check-In Alert
                 --------------------------------
                 Commuter: %s (%s)
                 Trigger: %s
                 Route: %s
-                Winter Condition: %s
+                Condition: %s
                 Started At: %s
                 Expected Check-In: %s
+                %s
                 Live Guardian Link Token: %s
 
                 Please check on them immediately or view the Guardian Live Timeline.
@@ -68,6 +77,7 @@ public class AlertNotificationService {
                 session.getWinterTag(),
                 IST_FORMAT.format(session.getStartedAt()),
                 IST_FORMAT.format(session.getExpiresAt()),
+                gpsLine,
                 session.getShareToken()
         );
 
@@ -89,6 +99,11 @@ public class AlertNotificationService {
         } catch (Exception ex) {
             log.warn("SES alert dispatch failed for session {} (recipients={}): {}",
                     session.getId(), recipients, ex.getMessage());
+        }
+
+        for (TrustedContact contact : contacts) {
+            voiceCallService.placeEmergencyCall(session, contact, triggerReason);
+            voiceCallService.sendSmsAlert(session, contact, triggerReason);
         }
     }
 }
