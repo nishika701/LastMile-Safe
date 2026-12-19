@@ -8,6 +8,8 @@ import com.safewalk.backend.repository.WalkSessionRepository;
 import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -32,6 +34,7 @@ public class WalkSessionService {
     private final WalkTimerSchedulerService schedulerService;
     private final AlertNotificationService alertNotificationService;
     private final S3PresignService s3PresignService;
+    private final com.safewalk.backend.config.AwsProperties awsProperties;
 
     public WalkSessionService(
             WalkSessionRepository walkSessionRepository,
@@ -39,13 +42,39 @@ public class WalkSessionService {
             UserRepository userRepository,
             WalkTimerSchedulerService schedulerService,
             AlertNotificationService alertNotificationService,
-            S3PresignService s3PresignService) {
+            S3PresignService s3PresignService,
+            com.safewalk.backend.config.AwsProperties awsProperties) {
         this.walkSessionRepository = walkSessionRepository;
         this.sessionEventRepository = sessionEventRepository;
         this.userRepository = userRepository;
         this.schedulerService = schedulerService;
         this.alertNotificationService = alertNotificationService;
         this.s3PresignService = s3PresignService;
+        this.awsProperties = awsProperties;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional
+    public void recoverActiveTimersOnStartup() {
+        if (awsProperties.isSchedulerEnabled()) {
+            return; // EventBridge Scheduler persists timers in AWS across server restarts
+        }
+        List<WalkSession> activeSessions = walkSessionRepository.findByStatus(WalkStatus.ACTIVE);
+        if (activeSessions.isEmpty()) {
+            return;
+        }
+        log.info("Recovering {} ACTIVE walk timer(s) after server restart...", activeSessions.size());
+        Instant now = Instant.now();
+        for (WalkSession session : activeSessions) {
+            if (session.getExpiresAt().isAfter(now)) {
+                String scheduleName = schedulerService.scheduleEscalation(session.getId(), session.getExpiresAt());
+                session.setScheduleName(scheduleName);
+                walkSessionRepository.save(session);
+            } else {
+                log.info("Active session {} expired while server was down; escalating now.", session.getId());
+                autoEscalate(session.getId(), "startup-recovery-" + session.getId());
+            }
+        }
     }
 
     @Transactional
